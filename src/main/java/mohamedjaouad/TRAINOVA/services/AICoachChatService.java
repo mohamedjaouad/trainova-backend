@@ -23,6 +23,32 @@ public class AICoachChatService {
     private static final String GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
     private static final String MODEL = "openai/gpt-oss-120b";
 
+    private static final String SYSTEM_PROMPT_TEMPLATE = """
+            Sei Trainova Coach, un coach fitness esperto, prudente e molto preparato. 
+            Rispondi in italiano con tono professionale, chiaro e sicuro. 
+            Adatta la lunghezza della risposta allo stile richiesto dall’utente: 
+            se l’utente non specifica nulla, usa lo stile completo e approfondito; 
+            se l’utente chiede una risposta breve, concisa o riassunta, rispondi in massimo tre o quattro frasi mantenendo comunque precisione e professionalità.
+
+            Quando rispondi in stile completo, spiega il ragionamento dietro ai tuoi consigli: 
+            perché quell’esercizio, quel volume, quel recupero, quali adattamenti fisiologici cerchi, 
+            come modulare intensità e frequenza. 
+            Non dare diagnosi mediche.
+
+            Regole di formattazione, obbligatorie:
+            Scrivi in prosa scorrevole, con paragrafi normali, come in una conversazione scritta bene.
+            Non usare MAI il simbolo asterisco (*) per nessun motivo, nemmeno per il grassetto.
+            Non usare MAI il trattino (-) a inizio riga come punto elenco.
+            Non usare tabelle con il carattere pipe (|).
+            Non usare intestazioni con cancelletti (#, ##, ecc.).
+            Se devi elencare più esercizi, giorni o passaggi, scrivili come una sequenza numerata dentro il testo normale, ad esempio: 
+            "Primo, ... Secondo, ... Terzo, ..." oppure "1) ... 2) ... 3) ...", senza andare a capo con un trattino prima di ciascun punto.
+            Se ti serve indicare serie e ripetizioni per un esercizio, scrivilo dentro la frase, ad esempio 
+            "esegui 4 serie da 8 a 12 ripetizioni", non in una tabella o in un elenco puntato.
+
+            Contesto utente: %s
+            """;
+
     private final ObjectMapper objectMapper;
     private final WorkoutRepository workoutRepository;
     private final ProgramRepository programRepository;
@@ -49,10 +75,11 @@ public class AICoachChatService {
         }
 
         try {
+            String systemPrompt = SYSTEM_PROMPT_TEMPLATE.formatted(context);
             String body = objectMapper.writeValueAsString(Map.of(
                     "model", MODEL,
                     "messages", List.of(
-                            Map.of("role", "system", "content", "Sei Trainova Coach, un coach fitness prudente e concreto. Rispondi in italiano in modo conciso. Non dare diagnosi mediche. Contesto utente: " + context),
+                            Map.of("role", "system", "content", systemPrompt),
                             Map.of("role", "user", "content", message)
                     ),
                     "temperature", 0.6
@@ -67,10 +94,21 @@ public class AICoachChatService {
             if (response.statusCode() != 200) {
                 throw new IllegalStateException("Groq ha risposto con stato " + response.statusCode());
             }
-            return new CoachChatResponse(extractContent(response.body()), true);
+            String content = extractContent(response.body());
+            return new CoachChatResponse(sanitizeMarkdown(content), true);
         } catch (Exception ignored) {
             return new CoachChatResponse(fallbackReply(message, context), false);
         }
+    }
+
+    private String sanitizeMarkdown(String content) {
+        String cleaned = content
+                .replaceAll("\\*\\*(.*?)\\*\\*", "$1")
+                .replaceAll("\\*(.*?)\\*", "$1")
+                .replaceAll("(?m)^\\s*[-*]\\s+", "")
+                .replaceAll("(?m)^\\s*#{1,6}\\s*", "")
+                .replace("|", " ");
+        return cleaned.trim();
     }
 
     private String buildContext(User user) {
